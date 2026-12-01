@@ -6,8 +6,23 @@ from src.domain.sensors.reading import Reading
 
 
 class MqttSensorAdapter(SensorPort):
-    def __init__(self, payload: dict):
+    """
+    Phase 5 payload translator.
+
+    The translator was originally introduced for MQTT.
+    Phase 12 also reuses it for Device HTTP.
+
+    The source defaults to "mqtt" so all existing
+    Phase 5 behavior and tests remain compatible.
+    """
+
+    def __init__(
+        self,
+        payload: dict,
+        source: str = "mqtt",
+    ):
         self.payload = payload
+        self.source = source
 
     def read(
         self,
@@ -17,12 +32,12 @@ class MqttSensorAdapter(SensorPort):
     ) -> Reading:
         if "value" not in self.payload:
             raise ValueError(
-                "MQTT payload is missing value"
+                "Payload is missing value"
             )
 
         if "unit" not in self.payload:
             raise ValueError(
-                "MQTT payload is missing unit"
+                "Payload is missing unit"
             )
 
         return Reading(
@@ -33,6 +48,8 @@ class MqttSensorAdapter(SensorPort):
             unit=str(
                 self.payload["unit"]
             ),
-            source="mqtt",
-            recorded_at=datetime.now(timezone.utc),
+            source=self.source,
+            recorded_at=datetime.now(
+                timezone.utc
+            ),
         )

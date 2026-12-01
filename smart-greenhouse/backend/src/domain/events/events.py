@@ -52,3 +52,26 @@ class ActuatorStateChanged:
 
     previous_state: str
     state: str
+
+
+# Phase 12 — emitted after an alert row
+# has been successfully persisted.
+@dataclass(frozen=True)
+class AlertCreated:
+    event_type: ClassVar[str] = "alert.created"
+
+    id: UUID
+    location_id: UUID | None
+    zone_id: UUID | None
+    device_id: UUID | None
+
+    severity: str
+    message: str
+
+    # Original event that caused the alert,
+    # for example threshold.crossed,
+    # command.failed, or state.changed.
+    source_event_type: str
+
+    status: str
+    created_at: datetime

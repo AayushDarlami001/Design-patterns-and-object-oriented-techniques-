@@ -11,61 +11,146 @@ from src.domain.events.events import (
     ReadingCreated,
     ThresholdCrossed,
 )
+from src.infrastructure.db import SessionLocal
 from src.infrastructure.persistence.alert_repository import (
     AlertRepository,
 )
 
 
-def build_event_bus(
-    db: Session,
-) -> EventBus:
-    bus = EventBus()
+# Phase 12 — one application-wide Observer bus.
+_event_bus = EventBus()
+_configured = False
 
-    alert_repository = AlertRepository(db)
 
-    moisture_subscriber = (
-        MoistureThresholdSubscriber(
-            db=db,
-            event_bus=bus,
-        )
-    )
+def get_event_bus() -> EventBus:
+    """
+    Return the shared application EventBus.
+    """
+    configure_event_bus()
+    return _event_bus
 
-    alert_subscriber = (
-        AlertPersistenceSubscriber(
-            repository=alert_repository,
-        )
-    )
 
-    # reading.created
-    #     ↓
-    # moisture threshold rule
-    bus.subscribe(
+def configure_event_bus() -> EventBus:
+    """
+    Register persistent application subscribers once.
+
+    Each handler creates its own database session because
+    the EventBus lives for the lifetime of the application,
+    while request database sessions are short-lived.
+    """
+    global _configured
+
+    if _configured:
+        return _event_bus
+
+    def handle_reading_created(
+        event: ReadingCreated,
+    ) -> None:
+        db = SessionLocal()
+
+        try:
+            subscriber = MoistureThresholdSubscriber(
+                db=db,
+                event_bus=_event_bus,
+            )
+
+            subscriber.handle(event)
+
+        finally:
+            db.close()
+
+    def handle_threshold_crossed(
+        event: ThresholdCrossed,
+    ) -> None:
+        db = SessionLocal()
+
+        try:
+            repository = AlertRepository(db)
+
+            subscriber = AlertPersistenceSubscriber(
+                repository=repository,
+                event_bus=_event_bus,
+            )
+
+            subscriber.handle_threshold_crossed(
+                event
+            )
+
+        finally:
+            db.close()
+
+    def handle_command_failed(
+        event: CommandFailed,
+    ) -> None:
+        db = SessionLocal()
+
+        try:
+            repository = AlertRepository(db)
+
+            subscriber = AlertPersistenceSubscriber(
+                repository=repository,
+                event_bus=_event_bus,
+            )
+
+            subscriber.handle_command_failed(
+                event
+            )
+
+        finally:
+            db.close()
+
+    def handle_state_changed(
+        event: ActuatorStateChanged,
+    ) -> None:
+        db = SessionLocal()
+
+        try:
+            repository = AlertRepository(db)
+
+            subscriber = AlertPersistenceSubscriber(
+                repository=repository,
+                event_bus=_event_bus,
+            )
+
+            subscriber.handle_state_changed(
+                event
+            )
+
+        finally:
+            db.close()
+
+    _event_bus.subscribe(
         ReadingCreated,
-        moisture_subscriber.handle,
+        handle_reading_created,
     )
 
-    # threshold.crossed
-    #     ↓
-    # persisted warning alert
-    bus.subscribe(
+    _event_bus.subscribe(
         ThresholdCrossed,
-        alert_subscriber.handle_threshold_crossed,
+        handle_threshold_crossed,
     )
 
-    # command.failed
-    #     ↓
-    # persisted warning alert
-    bus.subscribe(
+    _event_bus.subscribe(
         CommandFailed,
-        alert_subscriber.handle_command_failed,
+        handle_command_failed,
     )
 
-    # state.changed
-    #     ↓
-    # persisted only when state == error
-    bus.subscribe(
+    _event_bus.subscribe(
         ActuatorStateChanged,
-        alert_subscriber.handle_state_changed,
+        handle_state_changed,
     )
 
-    return bus
+    _configured = True
+
+    return _event_bus
+
+
+def build_event_bus(
+    db: Session | None = None,
+) -> EventBus:
+    """
+    Backwards-compatible Phase 11 helper.
+
+    Phase 12 uses one shared application EventBus.
+    """
+    _ = db
+    return get_event_bus()

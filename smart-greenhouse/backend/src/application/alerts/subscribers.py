@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from src.domain.events.bus import EventBus
 from src.domain.events.events import (
     ActuatorStateChanged,
+    AlertCreated,
     CommandFailed,
     ReadingCreated,
     ThresholdCrossed,
@@ -11,6 +12,7 @@ from src.infrastructure.persistence.alert_repository import (
     AlertRepository,
 )
 from src.infrastructure.persistence.models import (
+    AlertRow,
     ZoneRow,
 )
 
@@ -70,30 +72,53 @@ class AlertPersistenceSubscriber:
     def __init__(
         self,
         repository: AlertRepository,
+        event_bus: EventBus | None = None,
     ):
         self.repository = repository
+        self.event_bus = event_bus
+
+    def _publish_alert_created(
+        self,
+        row: AlertRow,
+    ) -> None:
+        if self.event_bus is None:
+            return
+
+        self.event_bus.publish(
+            AlertCreated(
+                id=row.id,
+                location_id=row.location_id,
+                zone_id=row.zone_id,
+                device_id=row.device_id,
+                severity=row.severity,
+                message=row.message,
+                source_event_type=row.event_type,
+                status=row.status,
+                created_at=row.created_at,
+            )
+        )
 
     def handle_threshold_crossed(
         self,
         event: ThresholdCrossed,
     ) -> None:
-        self.repository.create(
+        row = self.repository.create(
             location_id=event.location_id,
             zone_id=event.zone_id,
             device_id=event.device_id,
             severity="warning",
-            message=(
-                "Moisture below zone low"
-            ),
+            message="Moisture below zone low",
             event_type="threshold.crossed",
             status="active",
         )
+
+        self._publish_alert_created(row)
 
     def handle_command_failed(
         self,
         event: CommandFailed,
     ) -> None:
-        self.repository.create(
+        row = self.repository.create(
             location_id=event.location_id,
             zone_id=event.zone_id,
             device_id=event.device_id,
@@ -102,6 +127,8 @@ class AlertPersistenceSubscriber:
             event_type="command.failed",
             status="active",
         )
+
+        self._publish_alert_created(row)
 
     def handle_state_changed(
         self,
@@ -112,14 +139,14 @@ class AlertPersistenceSubscriber:
         if event.state != "error":
             return
 
-        self.repository.create(
+        row = self.repository.create(
             location_id=event.location_id,
             zone_id=event.zone_id,
             device_id=event.device_id,
             severity="critical",
-            message=(
-                "Actuator entered error"
-            ),
+            message="Actuator entered error",
             event_type="state.changed",
             status="active",
         )
+
+        self._publish_alert_created(row)

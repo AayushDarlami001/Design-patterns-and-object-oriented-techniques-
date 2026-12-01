@@ -448,3 +448,12 @@ class AlertRow(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+    # Phase 12 — schema hardening
+    __table_args__ = (
+        Index(
+            "ix_alerts_status_created_at",
+            "status",
+            created_at.desc(),
+        ),
+    )

@@ -41,7 +41,12 @@ services:
       DATABASE_URL: postgresql+psycopg://greenhouse:greenhouse@postgres:5432/greenhouse
       API_HOST: 0.0.0.0
       API_PORT: 8000
-      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      CORS_ORIGINS: http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174
+
+      # Phase 12:
+      # Empty by default, so normal docker compose up
+      # does not require MQTT.
+      MQTT_BROKER_URL: ${MQTT_BROKER_URL:-}
 
     ports:
       - "8000:8000"
@@ -71,6 +76,27 @@ services:
 
     depends_on:
       - backend
+
+
+  # Phase 12 — optional MQTT broker.
+  #
+  # This service is NOT started by normal:
+  # docker compose up
+  #
+  # Start it explicitly with:
+  # docker compose --profile mqtt up
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: smart-greenhouse-mosquitto
+
+    profiles:
+      - mqtt
+
+    ports:
+      - "1883:1883"
+
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
 
 
 volumes:

@@ -1,7 +1,11 @@
 from sqlalchemy.orm import Session
 
-from src.application.alerts.setup import build_event_bus
-from src.application.readings.service import ReadingIngest
+from src.application.alerts.setup import (
+    get_event_bus,
+)
+from src.application.readings.service import (
+    ReadingIngest,
+)
 from src.infrastructure.persistence.device_repository import (
     DeviceRepository,
 )
@@ -16,5 +20,5 @@ def build_reading_ingest(
     return ReadingIngest(
         device_repository=DeviceRepository(db),
         reading_repository=ReadingRepository(db),
-        event_bus=build_event_bus(db),
+        event_bus=get_event_bus(),
     )

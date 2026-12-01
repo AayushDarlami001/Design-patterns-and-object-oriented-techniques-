@@ -3,27 +3,38 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import (
-    CORSMiddleware,
-)
-from scalar_fastapi import (
-    get_scalar_api_reference,
-)
+from fastapi.middleware.cors import CORSMiddleware
+from scalar_fastapi import get_scalar_api_reference
 
+from src.application.alerts.setup import (
+    get_event_bus,
+)
 from src.application.readings.factory import (
     build_reading_ingest,
 )
 from src.application.readings.sampler import (
     SimulationSampler,
 )
+from src.application.realtime.connection_manager import (
+    dashboard_connection_manager,
+)
+from src.application.realtime.ws_subscriber import (
+    register_dashboard_ws_subscriber,
+)
 from src.infrastructure.db import (
     SessionLocal,
+)
+from src.infrastructure.mqtt.subscriber import (
+    MqttReadingSubscriber,
 )
 from src.infrastructure.persistence.device_repository import (
     DeviceRepository,
 )
 from src.infrastructure.persistence.reading_repository import (
     ReadingRepository,
+)
+from src.infrastructure.settings import (
+    settings,
 )
 from src.interfaces.api import (
     actuator_states,
@@ -36,7 +47,27 @@ from src.interfaces.api import (
     locations,
     overview,
     sensors,
+    ws,
 )
+
+
+_dashboard_ws_registered = False
+
+
+def configure_dashboard_realtime() -> None:
+    global _dashboard_ws_registered
+
+    if _dashboard_ws_registered:
+        return
+
+    register_dashboard_ws_subscriber(
+        event_bus=get_event_bus(),
+        connection_manager=(
+            dashboard_connection_manager
+        ),
+    )
+
+    _dashboard_ws_registered = True
 
 
 async def simulation_sampler_loop():
@@ -52,9 +83,6 @@ async def simulation_sampler_loop():
                 ReadingRepository(db)
             )
 
-            # Phase 11 — Observer
-            # Use the configured ReadingIngest
-            # so sampler readings publish events.
             ingest = build_reading_ingest(
                 db
             )
@@ -94,14 +122,49 @@ async def simulation_sampler_loop():
 async def lifespan(
     app: FastAPI,
 ):
+    dashboard_connection_manager.bind_loop()
+
+    configure_dashboard_realtime()
+
     sampler_task = asyncio.create_task(
         simulation_sampler_loop()
     )
+
+    mqtt_subscriber: (
+        MqttReadingSubscriber | None
+    ) = None
+
+    # Phase 12:
+    # MQTT is optional.
+    #
+    # No broker URL means no MQTT connection
+    # is opened and simulation still works.
+    if settings.mqtt_broker_url:
+        mqtt_subscriber = (
+            MqttReadingSubscriber(
+                settings.mqtt_broker_url
+            )
+        )
+
+        mqtt_subscriber.start()
+
+        print(
+            "MQTT subscriber enabled: "
+            f"{settings.mqtt_broker_url}"
+        )
+    else:
+        print(
+            "MQTT subscriber disabled "
+            "(MQTT_BROKER_URL not set)"
+        )
 
     try:
         yield
 
     finally:
+        if mqtt_subscriber is not None:
+            mqtt_subscriber.stop()
+
         sampler_task.cancel()
 
         try:
@@ -113,7 +176,7 @@ async def lifespan(
 
 app = FastAPI(
     title="Smart Greenhouse API",
-    version="0.11.0",
+    version="0.12.0",
     docs_url=None,
     redoc_url=None,
     lifespan=lifespan,
@@ -166,14 +229,16 @@ app.include_router(
     actuators.router
 )
 
-# Phase 10 — Command
 app.include_router(
     commands.router
 )
 
-# Phase 11 — Observer alerts
 app.include_router(
     alerts.router
+)
+
+app.include_router(
+    ws.router
 )
 
 
@@ -198,6 +263,18 @@ def root():
 
             "devices":
                 "/api/devices",
+
+            "device_sampling":
+                (
+                    "/api/devices/"
+                    "{device_id}/sampling"
+                ),
+
+            "device_readings":
+                (
+                    "/api/devices/"
+                    "{device_id}/readings"
+                ),
 
             "locations":
                 "/api/locations",
@@ -240,6 +317,9 @@ def root():
 
             "alerts":
                 "/api/alerts",
+
+            "dashboard_websocket":
+                "/api/ws",
         },
     }
 

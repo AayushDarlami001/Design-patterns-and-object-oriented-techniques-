@@ -14,7 +14,8 @@ dependencies = [
     "psycopg[binary]",
     "alembic",
     "pydantic-settings",
-    "scalar-fastapi"
+    "scalar-fastapi",
+    "paho-mqtt>=2.1.0"
 ]
 
 [project.optional-dependencies]

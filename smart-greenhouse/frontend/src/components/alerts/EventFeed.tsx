@@ -13,6 +13,72 @@ import {
   type ZoneDto,
 } from "../../services/api";
 
+import {
+  getRealtimeStatus,
+  subscribeRealtime,
+  subscribeRealtimeStatus,
+  type RealtimeEvent,
+  type RealtimeStatus,
+} from "../../services/realtime";
+
+
+type AlertCreatedPayload = {
+  id: string;
+  location_id: string | null;
+  zone_id: string | null;
+  device_id: string | null;
+  severity: AlertDto["severity"];
+  message: string;
+  event_type: string;
+  status: AlertDto["status"];
+  created_at: string;
+};
+
+
+function isAlertCreatedPayload(
+  payload: unknown,
+): payload is AlertCreatedPayload {
+  if (
+    typeof payload !== "object" ||
+    payload === null
+  ) {
+    return false;
+  }
+
+  const value = payload as Record<
+    string,
+    unknown
+  >;
+
+  return (
+    typeof value.id === "string" &&
+    (
+      value.location_id === null ||
+      typeof value.location_id === "string"
+    ) &&
+    (
+      value.zone_id === null ||
+      typeof value.zone_id === "string"
+    ) &&
+    (
+      value.device_id === null ||
+      typeof value.device_id === "string"
+    ) &&
+    (
+      value.severity === "info" ||
+      value.severity === "warning" ||
+      value.severity === "critical"
+    ) &&
+    typeof value.message === "string" &&
+    typeof value.event_type === "string" &&
+    (
+      value.status === "active" ||
+      value.status === "resolved"
+    ) &&
+    typeof value.created_at === "string"
+  );
+}
+
 
 export default function EventFeed() {
   const [alerts, setAlerts] =
@@ -29,6 +95,13 @@ export default function EventFeed() {
 
   const [zoneId, setZoneId] =
     useState("");
+
+  const [
+    realtimeStatus,
+    setRealtimeStatus,
+  ] = useState<RealtimeStatus>(
+    getRealtimeStatus(),
+  );
 
   const [loading, setLoading] =
     useState(true);
@@ -115,10 +188,134 @@ export default function EventFeed() {
   }, [locationId]);
 
 
+  // Keep track of WebSocket status.
+  useEffect(() => {
+    const unsubscribe =
+      subscribeRealtimeStatus(
+        (status) => {
+          setRealtimeStatus(status);
+        },
+      );
+
+    return unsubscribe;
+  }, []);
+
+
+  // Phase 12:
+  // Receive newly-created alerts immediately
+  // from the dashboard WebSocket.
+  useEffect(() => {
+    function handleRealtimeEvent(
+      event: RealtimeEvent,
+    ) {
+      if (
+        event.type !== "alert.created"
+      ) {
+        return;
+      }
+
+      if (
+        !isAlertCreatedPayload(
+          event.payload,
+        )
+      ) {
+        return;
+      }
+
+      const payload =
+        event.payload;
+
+      // Event Feed shows active alerts only.
+      if (
+        payload.status !== "active"
+      ) {
+        return;
+      }
+
+      // Respect the selected location filter.
+      if (
+        locationId &&
+        payload.location_id !== locationId
+      ) {
+        return;
+      }
+
+      // Respect the selected zone filter.
+      if (
+        zoneId &&
+        payload.zone_id !== zoneId
+      ) {
+        return;
+      }
+
+      const alert: AlertDto = {
+        id: payload.id,
+        location_id:
+          payload.location_id,
+        zone_id:
+          payload.zone_id,
+        device_id:
+          payload.device_id,
+        severity:
+          payload.severity,
+        message:
+          payload.message,
+        event_type:
+          payload.event_type,
+        status:
+          payload.status,
+        created_at:
+          payload.created_at,
+      };
+
+      setAlerts((current) => {
+        const withoutDuplicate =
+          current.filter(
+            (item) =>
+              item.id !== alert.id,
+          );
+
+        return [
+          alert,
+          ...withoutDuplicate,
+        ].slice(0, 50);
+      });
+    }
+
+    const unsubscribe =
+      subscribeRealtime(
+        handleRealtimeEvent,
+      );
+
+    return unsubscribe;
+  }, [
+    locationId,
+    zoneId,
+  ]);
+
+
+  // Always load once when the filter changes.
   useEffect(() => {
     setLoading(true);
-
     loadAlerts();
+  }, [
+    locationId,
+    zoneId,
+  ]);
+
+
+  // Phase 12:
+  // polling is fallback only.
+  //
+  // When WebSocket is connected,
+  // EventFeed receives alert.created
+  // instead of polling every 5 seconds.
+  useEffect(() => {
+    if (
+      realtimeStatus === "connected"
+    ) {
+      return;
+    }
 
     const interval =
       window.setInterval(
@@ -131,7 +328,11 @@ export default function EventFeed() {
         interval,
       );
     };
-  }, [locationId, zoneId]);
+  }, [
+    locationId,
+    zoneId,
+    realtimeStatus,
+  ]);
 
 
   const locationNames =
@@ -214,13 +415,32 @@ export default function EventFeed() {
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-semibold text-slate-900">
-          Event Feed
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-semibold text-slate-900">
+            Event Feed
+          </h2>
+
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              realtimeStatus === "connected"
+                ? "bg-green-100 text-green-700"
+                : realtimeStatus === "connecting"
+                  ? "bg-yellow-100 text-yellow-700"
+                  : "bg-red-100 text-red-700"
+            }`}
+          >
+            {realtimeStatus === "connected"
+              ? "Live"
+              : realtimeStatus === "connecting"
+                ? "Connecting"
+                : "Polling fallback"}
+          </span>
+        </div>
 
         <p className="mt-1 text-sm text-slate-500">
-          Active alerts are refreshed
-          automatically every 5 seconds.
+          {realtimeStatus === "connected"
+            ? "New alerts appear immediately through WebSocket."
+            : "WebSocket is unavailable, so alerts refresh every 5 seconds."}
         </p>
       </div>
 
@@ -241,6 +461,7 @@ export default function EventFeed() {
               setLocationId(
                 event.target.value,
               );
+
               setZoneId("");
             }}
             className="
